@@ -28,7 +28,7 @@ Each cleared lot earns **coins** (more for more hearts left), which you can spen
 
 ## Features
 
-- **Endless levels.** Levels are generated from a seed and get bigger and busier as you go. The generator only places a vehicle if it would have a way out given the vehicles already placed, so every lot is guaranteed solvable. A greedy solver then scores the candidate layouts and keeps the trickiest one.
+- **Endless levels with a real difficulty curve.** Levels are generated from a seed and are always solvable: a vehicle is only placed if it has a way out given the vehicles already there. A refinement pass then shuffles vehicles around (relocate, rotate, add, remove) to make chains of cars that must leave in a set order, while keeping the lot solvable. The target chain length rises with the level: about 4 rounds of clearing early on, 11 or more after level 20, with only a few cars free at the start. Each level is labelled **Easy → Medium → Hard → Expert → Brutal** in the HUD.
 - **Five areas** that change every 5 levels: Sunny Suburbs, Seaside Boardwalk, Autumn Avenue (falling leaves), Snowy Plaza (snowfall), and Neon Nights (glowing lamps and fireflies).
 - **All visuals built in code:** low-poly cars, trucks, cats, trees, a working exit barrier, confetti, exhaust puffs and impact sparks. There are no model files.
 - **Synthesized sound effects** using WebAudio (engine, honk, bump, meow, crane, win jingle). There are no audio files.
@@ -42,7 +42,7 @@ Each cleared lot earns **coins** (more for more hearts left), which you can spen
 ```bash
 npm install
 npm run dev      # local dev server
-npm test         # validates 120 generated levels: in bounds, no overlaps, solvable, deterministic
+npm test         # validates 120 generated levels: in bounds, no overlaps, solvable, deterministic, difficulty ramps up
 npm run build    # production build into dist/
 ```
 

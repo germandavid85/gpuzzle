@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { generateLevel, solve, carCells, freeMoves } from '../src/levels.js';
 
 let total = 0;
+const depth = [];
 for (let n = 1; n <= 120; n++) {
   const lv = generateLevel(n);
   const seen = new Set();
@@ -21,8 +22,17 @@ for (let n = 1; n <= 120; n++) {
   // Determinism
   assert.deepEqual(generateLevel(n).cars, lv.cars, `level ${n} must be deterministic`);
   total += lv.cars.length;
+  depth[n] = res.layers;
   if (n <= 20 || n % 20 === 0) {
     console.log(`L${n}: ${lv.w}x${lv.h} vehicles=${lv.cars.length} trucks=${lv.cars.filter((c) => c.type === 'truck').length} cats=${lv.cats.length} layers=${res.layers}`);
   }
 }
+// Difficulty must ramp up: later levels need longer chains of moves.
+const avg = (a, b) => depth.slice(a, b + 1).reduce((x, y) => x + y, 0) / (b - a + 1);
+const early = avg(3, 10);
+const mid = avg(11, 20);
+const late = avg(21, 60);
+console.log(`avg depth  L3-10: ${early.toFixed(1)}  L11-20: ${mid.toFixed(1)}  L21-60: ${late.toFixed(1)}`);
+assert.ok(early < mid && mid < late, 'depth should ramp up across levels');
+assert.ok(late >= 9, `late levels should be deep (got ${late.toFixed(1)})`);
 console.log(`OK — 120 levels valid, ${total} vehicles total`);

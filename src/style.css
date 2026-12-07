@@ -100,6 +100,27 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.diff {
+  font-weight: 700;
+}
+.diff-easy {
+  color: #1f9e6e;
+}
+.diff-medium {
+  color: #c98a00;
+}
+.diff-hard {
+  color: #e8612c;
+}
+.diff-expert {
+  color: #e0324b;
+}
+.diff-brutal {
+  color: #8e2bd9;
+}
+body.night .diff {
+  filter: brightness(1.5);
+}
 #level-label {
   font-size: 26px;
   font-weight: 700;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { generateLevel, DIRS, carCells, scanPath, canReverse, rng } from './levels.js';
+import { generateLevel, DIRS, carCells, scanPath, canReverse, rng, solve, difficultyLabel } from './levels.js';
 import {
   THEMES,
   CAR_COLORS,
@@ -198,6 +198,7 @@ export class Game {
     this.levelNum = n;
     const lv = generateLevel(n);
     this.level = lv;
+    this.difficulty = difficultyLabel(solve(lv).layers);
     const theme = THEMES[Math.floor((n - 1) / 5) % THEMES.length];
     this.theme = theme;
     const R = rng(n * 31 + 7);
@@ -1107,7 +1108,7 @@ export class Game {
     $('hearts').textContent = '❤️'.repeat(this.hearts) + '🤍'.repeat(MAX_HEARTS - this.hearts);
     $('coins').textContent = `🪙 ${this.save.coins}`;
     $('level-label').textContent = `Level ${this.levelNum}`;
-    $('theme-name').textContent = this.theme.name;
+    $('theme-name').innerHTML = `${this.theme.name} · <span class="diff diff-${this.difficulty.toLowerCase()}">${this.difficulty}</span>`;
     $('cars-left').textContent = left ? `🚗 ${left} to go` : '🎉 Lot cleared!';
     $('btn-hint').classList.toggle('disabled', this.save.coins < HINT_COST);
     $('btn-crane').classList.toggle('disabled', this.save.coins < CRANE_COST);

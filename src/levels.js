@@ -55,12 +55,22 @@ export function scanPath(w, h, car, sign, isBlocked) {
 }
 
 export function levelParams(n) {
-  const w = Math.min(4 + Math.floor((n - 1) / 4), 8);
-  const h = Math.min(w + (n > 1 ? 1 : 0) + (n >= 12 ? 1 : 0), 10);
+  const w = Math.min(4 + Math.floor((n - 1) / 5), 8);
+  const h = Math.min(w + (n > 1 ? 1 : 0) + (n >= 16 ? 1 : 0), 10);
   return {
     w,
     h,
-    density: Math.min(0.55 + n * 0.022, 0.88),
+    density: Math.min(0.55 + n * 0.02, 0.85),
+    // How many candidate placements are compared for every vehicle. Higher = the generator
+    // works harder at building long chains of vehicles that block each other.
+    pressure: n < 3 ? 1 : Math.min(2 + Math.floor(n * 0.9), 28),
+    attempts: n < 6 ? 8 : 3,
+    // Local-search refinement steps applied to the best generated layout.
+    refine: n < 3 ? 0 : Math.min(150 + n * 45, 1800),
+    // Difficulty curve: how long the chain of "this car must leave before that one" should be,
+    // and how many vehicles should be able to leave straight away.
+    targetLayers: Math.min(3 + Math.round(n * 0.3), 14),
+    minFree: n < 10 ? 3 : n < 25 ? 2 : 1,
     truck: n >= 4 ? Math.min(0.14 + (n - 4) * 0.012, 0.3) : 0,
     micro: n >= 3 ? 0.16 : 0,
     obstacles: n >= 3 ? Math.min(1 + Math.floor((n - 3) / 5), 5) : 0,
@@ -112,12 +122,132 @@ export function generateLevel(n) {
   const p = levelParams(n);
   const R = rng(n * 9973 + 17);
   let best = null;
-  for (let attempt = 0; attempt < 16; attempt++) {
+  for (let attempt = 0; attempt < p.attempts; attempt++) {
     const lv = tryGenerate(p, R);
     const s = scoreLevel(lv);
     if (!best || s > best.score) best = { ...lv, score: s };
   }
+  if (p.refine) {
+    const refined = refine(best, p, R);
+    refined.score = scoreLevel(refined);
+    return refined;
+  }
   return best;
+}
+
+function randomType(p, R) {
+  const r = R();
+  return r < p.truck ? 'truck' : r < p.truck + p.micro ? 'micro' : 'car';
+}
+
+function fits(level, grid, car) {
+  const { w, h } = level;
+  return carCells(car).every(([x, y]) => x >= 0 && y >= 0 && x < w && y < h && grid[y * w + x] === -1);
+}
+
+function evaluate(level, target, p) {
+  const r = solve(level);
+  if (!r.solved) return null;
+  const cells = level.cars.reduce((a, c) => a + c.len, 0) + level.obstacles.length;
+  const depth = Math.min(r.layers, p.targetLayers) * 12 - Math.max(0, r.layers - p.targetLayers) * 8;
+  const free = -Math.abs(r.firstFree - p.minFree) * 2.5;
+  return depth + free - countOpenExits(level) * 0.4 - Math.max(0, target - cells) * 2 - level.cars.length * 0.3;
+}
+
+/**
+ * Simulated-annealing pass: nudge vehicles around (relocate, rotate, add, remove) and keep
+ * changes that lengthen the dependency chain while the lot stays solvable.
+ */
+function refine(level, p, R) {
+  const target = Math.floor(level.w * level.h * p.density);
+  let cur = { ...level, cars: level.cars.map((c) => ({ ...c })) };
+  let curScore = evaluate(cur, target, p);
+  let best = cur;
+  let bestScore = curScore;
+  for (let it = 0; it < p.refine; it++) {
+    const T = 3 * (1 - it / p.refine) + 0.05;
+    const cars = cur.cars.map((c) => ({ ...c }));
+    const next = { ...cur, cars };
+    const op = R();
+    const i = Math.floor(R() * cars.length);
+    if (op < 0.45 && cars.length) {
+      // relocate a vehicle (sometimes as a different type)
+      const removed = cars.splice(i, 1)[0];
+      const grid = buildGrid(next);
+      const type = R() < 0.7 ? removed.type : randomType(p, R);
+      const car = { type, len: LENGTHS[type], dir: Math.floor(R() * 4), x: Math.floor(R() * cur.w), y: Math.floor(R() * cur.h) };
+      if (!fits(next, grid, car)) continue;
+      cars.push(car);
+    } else if (op < 0.7 && cars.length) {
+      // rotate in place around its head cell
+      const c = cars[i];
+      const old = c.dir;
+      c.dir = (c.dir + 1 + Math.floor(R() * 3)) % 4;
+      const others = { ...next, cars: cars.filter((_, k) => k !== i) };
+      if (!fits(next, buildGrid(others), c)) {
+        c.dir = old;
+        continue;
+      }
+    } else if (op < 0.9) {
+      // add a vehicle into empty space
+      const grid = buildGrid(next);
+      const type = randomType(p, R);
+      const car = { type, len: LENGTHS[type], dir: Math.floor(R() * 4), x: Math.floor(R() * cur.w), y: Math.floor(R() * cur.h) };
+      if (!fits(next, grid, car)) continue;
+      cars.push(car);
+    } else if (cars.length > 3) {
+      cars.splice(i, 1);
+    }
+    const sc = evaluate(next, target, p);
+    if (sc === null) continue;
+    if (sc >= curScore || R() < Math.exp((sc - curScore) / T)) {
+      cur = next;
+      curScore = sc;
+      if (sc > bestScore) {
+        best = next;
+        bestScore = sc;
+      }
+    }
+  }
+  // Cats go on empty cells of the final layout.
+  const grid = buildGrid(best);
+  const empty = [];
+  for (let k = 0; k < best.w * best.h; k++) if (grid[k] === -1) empty.push(k);
+  const cats = [];
+  for (let k = 0; k < p.cats && empty.length > 2; k++) {
+    const cell = empty.splice(Math.floor(R() * empty.length), 1)[0];
+    cats.push({ x: cell % best.w, y: Math.floor(cell / best.w) });
+  }
+  return { w: best.w, h: best.h, cars: best.cars, obstacles: best.obstacles, cats };
+}
+
+function openRouteCells(level, grid) {
+  const { w, h, cars } = level;
+  const out = [];
+  cars.forEach((c, i) => {
+    const blocked = (x, y) => grid[y * w + x] !== -1 && grid[y * w + x] !== i;
+    for (const sign of canReverse(c) ? [1, -1] : [1]) {
+      const res = scanPath(w, h, c, sign, blocked);
+      if (!res.clear) continue;
+      const [dx, dy] = DIRS[res.dir];
+      let [sx, sy] = sign > 0 ? [c.x, c.y] : carCells(c)[c.len - 1];
+      for (let k = 1; k <= res.dist; k++) out.push([sx + dx * k, sy + dy * k]);
+    }
+  });
+  return out;
+}
+
+/** Total number of open escape directions across all vehicles (lower = more locked in). */
+function countOpenExits(level) {
+  const { w, h, cars } = level;
+  const grid = buildGrid(level);
+  let open = 0;
+  cars.forEach((c, i) => {
+    const blocked = (x, y) => grid[y * w + x] !== -1 && grid[y * w + x] !== i;
+    if (scanPath(w, h, c, 1, blocked).clear) open++;
+    if (canReverse(c) && scanPath(w, h, c, -1, blocked).clear) open++;
+  });
+  return open;
 }
 
 function tryGenerate(p, R) {
@@ -135,22 +265,61 @@ function tryGenerate(p, R) {
   const target = Math.floor(w * h * p.density);
   let filled = obstacles.length;
   const blocked = (cx, cy) => grid[cy * w + cx] !== -1;
-  for (let tries = 0; filled < target && tries < 1500; tries++) {
-    const r = R();
-    const type = r < p.truck ? 'truck' : r < p.truck + p.micro ? 'micro' : 'car';
-    const len = LENGTHS[type];
-    const car = { type, len, dir: Math.floor(R() * 4), x: Math.floor(R() * w), y: Math.floor(R() * h) };
-    const cells = carCells(car);
-    if (cells.some(([cx, cy]) => cx < 0 || cy < 0 || cx >= w || cy >= h || grid[cy * w + cx] !== -1)) continue;
-    // Reverse-construction guarantee: every new vehicle must have an exit given the
-    // vehicles already placed. Removing them in reverse order always solves the lot.
-    const fw = scanPath(w, h, car, 1, blocked).clear;
-    const bw = canReverse(car) && scanPath(w, h, car, -1, blocked).clear;
-    if (!fw && !bw) continue;
+  const level = { w, h, cars, obstacles, cats: [] };
+  for (let stall = 0; filled < target && stall < 6; ) {
+    // Collect a handful of legal placements...
+    const cands = [];
+    // Cells on the open escape routes of vehicles that could leave right now. Parking on
+    // them is what creates "this car must go before that one" dependencies.
+    const routes = p.pressure > 1 ? openRouteCells(level, grid) : [];
+    for (let tries = 0; tries < 300 && cands.length < p.pressure; tries++) {
+      const r = R();
+      const type = r < p.truck ? 'truck' : r < p.truck + p.micro ? 'micro' : 'car';
+      const len = LENGTHS[type];
+      const dir = Math.floor(R() * 4);
+      let x = Math.floor(R() * w);
+      let y = Math.floor(R() * h);
+      if (routes.length && R() < 0.6) {
+        const [cx, cy] = routes[Math.floor(R() * routes.length)];
+        const k = Math.floor(R() * len);
+        x = cx + DIRS[dir][0] * k;
+        y = cy + DIRS[dir][1] * k;
+      }
+      const car = { type, len, dir, x, y };
+      const cells = carCells(car);
+      if (cells.some(([cx, cy]) => cx < 0 || cy < 0 || cx >= w || cy >= h || grid[cy * w + cx] !== -1)) continue;
+      // Reverse-construction guarantee: every new vehicle must have an exit given the
+      // vehicles already placed. Removing them in reverse order always solves the lot.
+      const fw = scanPath(w, h, car, 1, blocked).clear;
+      const bw = canReverse(car) && scanPath(w, h, car, -1, blocked).clear;
+      if (!fw && !bw) continue;
+      cands.push(car);
+    }
+    if (!cands.length) {
+      stall++;
+      continue;
+    }
+    // ...and keep the one that deepens the puzzle most: longest chain of dependencies
+    // first, then the fewest vehicles that can simply drive away right now.
+    let best = cands[0];
+    if (cands.length > 1) {
+      let bestScore = -Infinity;
+      for (const c of cands) {
+        cars.push(c);
+        const a = solve(level);
+        const open = countOpenExits(level);
+        cars.pop();
+        const sc = a.layers * 100 - a.firstFree * 4 - open * 2 + c.len + R() * 3;
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = c;
+        }
+      }
+    }
     const idx = cars.length;
-    cars.push(car);
-    for (const [cx, cy] of cells) grid[cy * w + cx] = idx;
-    filled += len;
+    cars.push(best);
+    for (const [cx, cy] of carCells(best)) grid[cy * w + cx] = idx;
+    filled += best.len;
   }
   const cats = [];
   const empty = [];
@@ -196,13 +365,24 @@ export function freeMoves(level, removed = new Set()) {
 export function solve(level) {
   const removed = new Set();
   let layers = 0;
+  let firstFree = 0;
   while (removed.size < level.cars.length) {
     const moves = freeMoves(level, removed);
-    if (!moves.length) return { solved: false, layers };
+    if (!moves.length) return { solved: false, layers, firstFree };
+    if (layers === 0) firstFree = moves.length;
     for (const m of moves) removed.add(m.index);
     layers++;
   }
-  return { solved: true, layers };
+  return { solved: true, layers, firstFree };
+}
+
+/** Rough difficulty bucket from the dependency depth, used for the HUD label. */
+export function difficultyLabel(layers) {
+  if (layers <= 2) return 'Easy';
+  if (layers <= 5) return 'Medium';
+  if (layers <= 8) return 'Hard';
+  if (layers <= 12) return 'Expert';
+  return 'Brutal';
 }
 
 function scoreLevel(lv) {
@@ -212,5 +392,5 @@ function scoreLevel(lv) {
   const blockedFrac = 1 - initial.length / Math.max(1, lv.cars.length);
   const reverseOnly = initial.filter((m) => m.sign < 0).length;
   const cells = lv.cars.reduce((a, c) => a + c.len, 0);
-  return layers * 4 + blockedFrac * 10 + reverseOnly * 1.5 + cells * 0.3;
+  return layers * 10 + blockedFrac * 12 + reverseOnly * 1.5 + cells * 0.2;
 }
