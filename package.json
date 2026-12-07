@@ -1,0 +1,20 @@
+{
+  "name": "gridlock-getaway",
+  "version": "1.0.0",
+  "description": "A cozy three.js parking-lot escape puzzle: clear every car from the lot.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test/levels.test.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.6"
+  }
+}
