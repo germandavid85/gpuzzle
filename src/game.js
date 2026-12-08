@@ -11,6 +11,7 @@ import {
   buildCrane,
 } from './models.js';
 import { sfx } from './audio.js';
+import { RushMode } from './rush.js';
 
 const MAX_HEARTS = 3;
 const HINT_COST = 5;
@@ -28,6 +29,7 @@ const TIPS = {
   micro: '🛺 Little <b>microcars</b> fit in a single space.',
   truck: '🚚 <b>Trucks can’t reverse</b> — look for the chevrons on the roof.',
   cat: '🐈 A stray cat! <b>Tap it</b> to shoo it somewhere else.',
+  rush: 'Cars keep rolling in! <b>◀ ▶</b> steer · <b>⟳</b> turn · <b>⤓</b> park. <b>Fill a row</b> to tow it away. Tap a parked car to drive it out for 🎟️.',
 };
 
 const WIN_LINES = [
@@ -134,6 +136,9 @@ export class Game {
     this.hintArrow.visible = false;
     this.scene.add(this.hintArrow);
 
+    this.mode = 'classic';
+    this.rush = new RushMode(this);
+
     this.bindInput();
     this.bindUI();
     window.addEventListener('resize', () => this.resize());
@@ -158,10 +163,11 @@ export class Game {
   /* ------------------------------------------------------------------ */
   /* Level setup                                                         */
   /* ------------------------------------------------------------------ */
-  clearLevel() {
+  /** Free GPU resources of everything under `root` except shared (cached) assets. */
+  disposeTree(root) {
     const disposeGeos = new Set();
     const disposeMats = new Set();
-    this.levelRoot.traverse((o) => {
+    root.traverse((o) => {
       if (o.isMesh || o.isPoints) {
         if (o.geometry && !o.geometry.userData.cached) disposeGeos.add(o.geometry);
         const ms = Array.isArray(o.material) ? o.material : [o.material];
@@ -170,7 +176,12 @@ export class Game {
     });
     disposeGeos.forEach((g) => g.dispose());
     disposeMats.forEach((m) => m.dispose());
+  }
+
+  clearLevel() {
+    this.disposeTree(this.levelRoot);
     this.levelRoot.clear();
+    this.env = null;
     for (const p of this.particles) this.removeParticle(p);
     this.particles = [];
     this.timers = [];
@@ -193,16 +204,9 @@ export class Game {
     return a.add(b).multiplyScalar(0.5);
   }
 
-  loadLevel(n) {
-    this.clearLevel();
-    this.levelNum = n;
-    const lv = generateLevel(n);
-    this.level = lv;
-    this.difficulty = difficultyLabel(solve(lv).layers);
-    const theme = THEMES[Math.floor((n - 1) / 5) % THEMES.length];
+  /** Sky, lights, fog and page colours for a theme; shadow frustum sized for `env`. */
+  applyTheme(theme, env) {
     this.theme = theme;
-    const R = rng(n * 31 + 7);
-
     const sky = new THREE.Color(theme.sky);
     this.scene.background = sky;
     this.scene.fog = new THREE.Fog(sky, 30, 80);
@@ -214,11 +218,7 @@ export class Game {
     document.body.classList.toggle('night', !!theme.night);
     document.body.style.background = '#' + sky.getHexString();
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', '#' + sky.getHexString());
-
-    const env = buildEnvironment(lv.w, lv.h, theme, R);
-    this.env = env;
-    this.levelRoot.add(env.group);
-    const ext = Math.max(env.ox, env.oz) + 4;
+    const ext = env.shadowExt ?? Math.max(env.ox, env.oz) + 4;
     const sc = this.sun.shadow.camera;
     sc.left = -ext;
     sc.right = ext;
@@ -228,6 +228,22 @@ export class Game {
     sc.far = 80;
     sc.updateProjectionMatrix();
     this.sun.position.set(-ext * 0.55, 22, ext * 0.35);
+  }
+
+  loadLevel(n) {
+    if (this.rush.active) this.rush.stop();
+    this.mode = 'classic';
+    this.clearLevel();
+    this.levelNum = n;
+    const lv = generateLevel(n);
+    this.level = lv;
+    this.difficulty = difficultyLabel(solve(lv).layers);
+    const theme = THEMES[Math.floor((n - 1) / 5) % THEMES.length];
+    const R = rng(n * 31 + 7);
+    const env = buildEnvironment(lv.w, lv.h, theme, R);
+    this.env = env;
+    this.levelRoot.add(env.group);
+    this.applyTheme(theme, env);
 
     this.grid = new Array(lv.w * lv.h).fill(null);
 
@@ -358,7 +374,7 @@ export class Game {
     let bottom = 100;
     if (hudVisible) {
       const t = $('cars-left').getBoundingClientRect();
-      const b = document.querySelector('.hud-bottom').getBoundingClientRect();
+      const b = document.querySelector(this.mode === 'rush' ? '#rush-controls' : '.hud-bottom').getBoundingClientRect();
       if (t.bottom > 0) top = t.bottom + 4;
       if (b.top > 0) bottom = H - b.top + 4;
     }
@@ -368,6 +384,7 @@ export class Game {
     const pts = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, 0.9]) pts.push(new V3(sx * ex, y, sz * ez));
     pts.push(new V3(-1.6, 1.0, this.env.gateZ + 0.6));
+    if (this.env.extraPts) pts.push(...this.env.extraPts);
     const availH = ((H - top - bottom) / H) * 2;
     const tmp = new V3();
     const measure = (d) => {
@@ -418,23 +435,50 @@ export class Game {
     el.addEventListener('pointerdown', (e) => {
       sfx.unlock();
       if (this.inputBlocked()) return;
-      this.down = { x: e.clientX, y: e.clientY, id: e.pointerId, target: this.pick(e.clientX, e.clientY) };
+      const target = this.pick(e.clientX, e.clientY);
+      if (this.mode === 'rush' && !(target?.kind === 'car' && target.state === 'parked')) {
+        // Anywhere else on the board steers the falling car.
+        this.down = { x: e.clientX, y: e.clientY, id: e.pointerId, rush: true, lastX: e.clientX, moved: false, t: performance.now() };
+        return;
+      }
+      this.down = { x: e.clientX, y: e.clientY, id: e.pointerId, target };
+    });
+    el.addEventListener('pointermove', (e) => {
+      const d = this.down;
+      if (d?.rush && d.id === e.pointerId && !this.inputBlocked()) this.rush.dragMove(d, e.clientX);
     });
     el.addEventListener('pointerup', (e) => {
       const d = this.down;
       this.down = null;
       if (!d || d.id !== e.pointerId || this.inputBlocked()) return;
-      this.handleGesture(d, e.clientX, e.clientY);
+      if (d.rush) this.rush.dragEnd(d, e.clientX, e.clientY);
+      else this.handleGesture(d, e.clientX, e.clientY);
     });
     el.addEventListener('pointercancel', () => (this.down = null));
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'r' && !this.inputBlocked()) this.restart();
-      if (e.key === 'h' && !this.inputBlocked()) this.useHint();
+      if (this.mode === 'rush' && !this.inputBlocked()) {
+        const k = e.key;
+        const r = this.rush;
+        if (k === 'ArrowLeft' || k === 'a') r.move(-1);
+        else if (k === 'ArrowRight' || k === 'd') r.move(1);
+        else if (k === 'ArrowUp' || k === 'w' || k === 'x') !e.repeat && r.rotate(1);
+        else if (k === 'z' || k === 'q') !e.repeat && r.rotate(-1);
+        else if (k === 'ArrowDown' || k === 's') r.setSoft(true);
+        else if (k === ' ') !e.repeat && r.hardDrop();
+        else if (k === 'p') this.showMenu();
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(k)) e.preventDefault();
+      }
+      if (this.mode === 'classic' && e.key === 'r' && !this.inputBlocked()) this.restart();
+      if (this.mode === 'classic' && e.key === 'h' && !this.inputBlocked()) this.useHint();
       if (e.key === 'Escape') {
         if (this.craneMode) this.setCraneMode(false);
         else if ($('overlay').classList.contains('hidden')) this.showMenu();
       }
     });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 's') this.rush.setSoft(false);
+    });
+    window.addEventListener('blur', () => this.rush.setSoft(false));
   }
 
   inputBlocked() {
@@ -516,6 +560,7 @@ export class Game {
   }
 
   tryMove(car, sign) {
+    if (this.mode === 'rush') return this.rush.tryMove(car, sign);
     if (car.state !== 'parked') return;
     if (sign < 0 && !canReverse(car)) {
       car.shake = 0.35;
@@ -623,13 +668,17 @@ export class Game {
     car.shake = 0.3;
     this.shakeT = 0.25;
     this.sparks(contact);
+    if (navigator.vibrate) navigator.vibrate(60);
+    if (this.mode === 'rush') {
+      this.rush.onBump(contact);
+      return;
+    }
     this.hearts = Math.max(0, this.hearts - 1);
     this.popup(contact, this.hearts > 0 ? '💥' : '💥💥', '#ff4d4d');
     const he = $('hearts');
     he.classList.remove('hurt');
     void he.offsetWidth;
     he.classList.add('hurt');
-    if (navigator.vibrate) navigator.vibrate(60);
     this.updateHud();
     if (this.hearts <= 0) {
       this.finished = true;
@@ -638,6 +687,7 @@ export class Game {
   }
 
   checkCleared() {
+    if (this.mode === 'rush') return;
     const left = this.cars.filter((c) => c.state === 'parked' || c.state === 'bumping').length;
     if (left === 0 && !this.finished) {
       this.finished = true;
@@ -791,6 +841,7 @@ export class Game {
       }
     }
 
+    if (this.mode === 'rush') this.rush.update(dt);
     for (const car of this.cars) this.updateCar(car, dt);
     for (const cat of this.cats) this.updateCat(cat, dt);
     for (const o of this.obstacles) {
@@ -1101,9 +1152,41 @@ export class Game {
     });
     $('btn-hint').addEventListener('click', () => this.useHint());
     $('btn-crane').addEventListener('click', () => this.toggleCrane());
+
+    // Rush Hour on-screen controls (with hold-to-repeat for steering).
+    document.querySelectorAll('#rush-controls .ctl').forEach((b) => {
+      const act = b.dataset.act;
+      let timer = null;
+      const stop = () => {
+        clearTimeout(timer);
+        clearInterval(timer);
+        timer = null;
+        if (act === 'soft') this.rush.setSoft(false);
+        b.classList.remove('held');
+      };
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        sfx.unlock();
+        b.classList.add('held');
+        const r = this.rush;
+        if (act === 'left' || act === 'right') {
+          const dx = act === 'left' ? -1 : 1;
+          r.move(dx);
+          timer = setTimeout(() => (timer = setInterval(() => r.move(dx), 65)), 170);
+        } else if (act === 'soft') r.setSoft(true);
+        else if (act === 'rotate') r.rotate(1);
+        else if (act === 'drop') r.hardDrop();
+      });
+      for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stop);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
   }
 
   updateHud() {
+    if (this.mode === 'rush') {
+      this.rush.hud();
+      return;
+    }
     const left = this.cars.filter((c) => c.state === 'parked' || c.state === 'bumping').length;
     $('hearts').textContent = '❤️'.repeat(this.hearts) + '🤍'.repeat(MAX_HEARTS - this.hearts);
     $('coins').textContent = `🪙 ${this.save.coins}`;
@@ -1181,6 +1264,15 @@ export class Game {
     this.fitCamera();
   }
 
+  startRush() {
+    sfx.unlock();
+    sfx.tap();
+    this.save.mode = 'rush';
+    this.persist();
+    this.rush.start();
+    this.closeOverlay();
+  }
+
   showMenu() {
     const s = this.save;
     const maxShown = Math.max(10, Math.ceil((s.unlocked + 1) / 5) * 5);
@@ -1188,20 +1280,36 @@ export class Game {
     for (let i = 1; i <= maxShown; i++) {
       const locked = i > s.unlocked;
       const st = s.stars[i] || 0;
-      grid += `<button class="lvl ${i === this.levelNum ? 'current' : ''} ${locked ? 'locked' : ''}" data-lvl="${i}" ${locked ? 'disabled' : ''}>${locked ? '🔒' : i}<small>${locked ? '' : '★'.repeat(st) + '☆'.repeat(3 - st)}</small></button>`;
+      const cur = this.mode === 'classic' && i === this.levelNum;
+      grid += `<button class="lvl ${cur ? 'current' : ''} ${locked ? 'locked' : ''}" data-lvl="${i}" ${locked ? 'disabled' : ''}>${locked ? '🔒' : i}<small>${locked ? '' : '★'.repeat(st) + '☆'.repeat(3 - st)}</small></button>`;
     }
+    const rushLive = this.mode === 'rush' && this.rush.active && !this.rush.over;
+    const classicLive = this.mode === 'classic' && this.exitsThisLevel > 0;
+    const classicLevel = this.mode === 'classic' ? this.levelNum : s.current;
     this.openOverlay(`
       <div class="logo-cars">🚗🚙🚕🚚</div>
       <h1>Gridlock<span class="sub">Getaway</span></h1>
-      <p>The lot is jammed. Get every car out — without a single fender-bender.</p>
-      <button class="big-btn" id="m-play">▶ ${this.exitsThisLevel ? 'Resume' : 'Play'} · Level ${this.levelNum}</button>
-      <div class="level-grid">${grid}</div>
+      <div class="mode-card featured">
+        <div class="mode-title">🚦 Rush Hour <span class="badge">NEW</span></div>
+        <p>Cars keep pouring in. Steer them into place, fill a row to tow it away — and don’t let the lot overflow.</p>
+        <div class="best">🏆 Best ${(s.rushBest || 0).toLocaleString()}${s.rushBestLines ? ` · ${s.rushBestLines} rows` : ''}</div>
+        <button class="big-btn" id="m-rush">${rushLive ? '▶ Resume Rush Hour' : '▶ Play Rush Hour'}</button>
+        ${rushLive ? '<button class="big-btn secondary" id="m-rush-new">↻ New Rush Hour game</button>' : ''}
+      </div>
+      <div class="mode-card">
+        <div class="mode-title">🧩 Classic Lots</div>
+        <p>Untangle a jammed lot one car at a time — without a single fender-bender.</p>
+        <button class="big-btn secondary" id="m-play">▶ ${classicLive ? 'Resume' : 'Play'} · Level ${classicLevel}</button>
+        <div class="level-grid">${grid}</div>
+      </div>
       <div class="how">
-        <div>👆 <b>Tap</b> a car to drive it forward</div>
-        <div>👉 <b>Swipe</b> the other way to reverse</div>
-        <div>🚚 Trucks can’t reverse · 🐈 tap cats to shoo them</div>
-        <div>💥 Each bump costs a ❤️ — three and you’re gridlocked</div>
-        <div>💡 Hints and 🏗️ cranes cost coins you earn per lot</div>
+        <div><b>Rush Hour</b></div>
+        <div>◀ ▶ or drag to steer · ⟳ or tap to turn · ⤓ or flick down to park</div>
+        <div>⌨️ ← → steer · ↑ turn · ↓ soft drop · space to park</div>
+        <div>▤ A full row gets towed · 🪝 tow trucks haul off what they land on</div>
+        <div>🎟️ Tap a parked car to drive it out — costs a ticket, rows earn them</div>
+        <div><b>Classic</b></div>
+        <div>👆 Tap to drive forward · 👉 swipe to reverse · 💥 bumps cost ❤️</div>
       </div>
       <div class="toggles">
         <button class="chip" id="m-sound">${s.sound ? '🔊 Sound on' : '🔇 Sound off'}</button>
@@ -1209,9 +1317,19 @@ export class Game {
       </div>
       <div class="footer">Made with three.js · <a href="${REPO_URL}" target="_blank" rel="noopener">source on GitHub</a></div>
     `);
+    $('m-rush').onclick = () => {
+      if (rushLive) {
+        sfx.tap();
+        this.closeOverlay();
+      } else this.startRush();
+    };
+    if ($('m-rush-new')) $('m-rush-new').onclick = () => this.startRush();
     $('m-play').onclick = () => {
       sfx.unlock();
       sfx.tap();
+      if (this.mode !== 'classic') this.loadLevel(classicLevel);
+      this.save.mode = 'classic';
+      this.persist();
       this.closeOverlay();
     };
     $('m-sound').onclick = () => {
@@ -1222,7 +1340,7 @@ export class Game {
       sfx.tap();
     };
     $('m-reset').onclick = () => {
-      if (!confirm('Reset all progress, stars and coins?')) return;
+      if (!confirm('Reset all progress, stars, coins and best score?')) return;
       this.save = { unlocked: 1, current: 1, coins: 60, stars: {}, seen: {}, sound: s.sound };
       this.persist();
       this.loadLevel(1);
@@ -1236,6 +1354,7 @@ export class Game {
           sfx.tap();
           const n = Number(b.dataset.lvl);
           this.save.current = n;
+          this.save.mode = 'classic';
           this.persist();
           this.loadLevel(n);
           this.closeOverlay();

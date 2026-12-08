@@ -122,6 +122,30 @@ export const sfx = {
   fail() {
     [392, 330, 262].forEach((f, i) => tone({ type: 'triangle', f0: f, f1: f * 0.97, dur: 0.3, gain: 0.15, delay: i * 0.18 }));
   },
+  move() {
+    tone({ type: 'triangle', f0: 520, dur: 0.035, gain: 0.05 });
+  },
+  turn() {
+    tone({ type: 'triangle', f0: 700, f1: 940, dur: 0.07, gain: 0.07 });
+  },
+  land() {
+    tone({ type: 'sine', f0: 180, f1: 90, dur: 0.12, gain: 0.16 });
+  },
+  slam() {
+    noise({ dur: 0.12, gain: 0.25, freq: 400 });
+    tone({ type: 'sine', f0: 120, f1: 45, dur: 0.22, gain: 0.32 });
+  },
+  clear(n = 1) {
+    const base = [523, 659, 784, 1047, 1319, 1568, 2093];
+    for (let i = 0; i < Math.min(2 + n, base.length); i++) tone({ type: 'square', f0: base[i], dur: 0.12, gain: 0.07, delay: i * 0.06, filter: 3000 });
+    noise({ dur: 0.3, gain: 0.08, freq: 2500, type: 'highpass' });
+  },
+  levelUp() {
+    [392, 523, 659, 784].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.18, gain: 0.14, delay: i * 0.08 }));
+  },
+  warn() {
+    [0, 0.25, 0.5].forEach((d) => tone({ type: 'square', f0: 880, dur: 0.12, gain: 0.06, delay: d, filter: 2000 }));
+  },
   star(i) {
     tone({ type: 'triangle', f0: 880 * Math.pow(1.26, i), dur: 0.25, gain: 0.14 });
   },

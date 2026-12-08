@@ -507,3 +507,118 @@ body.night #theme-name {
 .footer a {
   color: inherit;
 }
+
+/* ---------- Rush Hour ---------- */
+#rush-controls {
+  position: absolute;
+  bottom: calc(14px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+body:not(.rush) #rush-controls,
+body.rush .hud-bottom {
+  display: none;
+}
+.ctl {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  font-size: 24px;
+  font-weight: 700;
+  touch-action: none;
+  transition: transform 0.08s, background 0.15s;
+}
+.ctl.main {
+  width: 70px;
+  height: 70px;
+  font-size: 30px;
+  background: var(--gold);
+}
+.ctl.drop {
+  background: var(--accent);
+  color: #fff;
+}
+.ctl.held {
+  transform: translateY(3px) scale(0.96);
+  filter: brightness(0.93);
+}
+body.rush #hearts,
+body.rush #coins {
+  min-width: 74px;
+  text-align: right;
+}
+body.rush #cars-left {
+  font-size: 17px;
+  font-weight: 700;
+}
+.mode-card {
+  text-align: left;
+  background: #f4f7fc;
+  border-radius: 20px;
+  padding: 14px 14px 10px;
+  margin-top: 14px;
+}
+.mode-card.featured {
+  background: linear-gradient(135deg, #fff1d6, #ffe0e1);
+}
+.mode-card p {
+  margin: 4px 0 2px;
+  font-size: 14px;
+}
+.mode-card .big-btn {
+  margin-top: 10px;
+}
+.mode-title {
+  font-size: 20px;
+  font-weight: 700;
+}
+.badge {
+  display: inline-block;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+  letter-spacing: 0.06em;
+}
+.best {
+  font-size: 13px;
+  font-weight: 600;
+  color: #b8860b;
+  margin-top: 4px;
+}
+.big-score {
+  font-size: 52px;
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1.1;
+  margin: 6px 0;
+}
+@media (max-width: 360px) {
+  .ctl {
+    width: 54px;
+    height: 54px;
+  }
+  .ctl.main {
+    width: 62px;
+    height: 62px;
+  }
+}
+
+body.rush .level-box {
+  flex: 0 1 auto;
+  margin: 0 auto;
+  background: rgba(255, 253, 247, 0.88);
+  border-radius: 16px;
+  padding: 3px 14px 4px;
+  box-shadow: 0 3px 0 rgba(35, 48, 74, 0.12);
+}
+body.rush.night .level-box {
+  background: rgba(22, 26, 51, 0.8);
+}

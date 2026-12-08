@@ -159,6 +159,15 @@ export function buildVehicle(type, color, { night = false, accessory = null } = 
       g.add(board);
     } else if (accessory === 'stripe') {
       g.add(mesh(rbox(L + 0.01, 0.31, 0.14, 0.02), mat(0xffffff, { roughness: 0.4 }), 0, 0.32, 0));
+    } else if (accessory === 'tow') {
+      // Amber light bar + towing boom with a hook at the back.
+      const amber = mat(0xffa21f, { emissive: 0xff8a00, emissiveIntensity: 1.4 });
+      g.add(mesh(rbox(0.16, 0.08, 0.62, 0.03), amber, 0.02, 0.8, 0, false));
+      const steel = mat(0x3a3f4b, { roughness: 0.5, metalness: 0.4 });
+      const boom = mesh(box(0.7, 0.08, 0.1), steel, -0.62, 0.72, 0);
+      boom.rotation.z = -0.45;
+      g.add(boom);
+      g.add(mesh(new THREE.TorusGeometry(0.08, 0.025, 6, 12, Math.PI * 1.4), mat(0xffc93c, { metalness: 0.5 }), -0.98, 0.5, 0, false));
     }
   } else if (type === 'micro') {
     const L = 0.84;
@@ -297,7 +306,7 @@ export function buildObstacle(kind, theme, R) {
  * Lot + ring road + exit gate + scenery. Returns refs needed for animation.
  * Lot spans x in [-w/2, w/2], z in [-h/2, h/2]. Ring road centerline at A/B.
  */
-export function buildEnvironment(w, h, theme, R) {
+export function buildEnvironment(w, h, theme, R, { entry = false } = {}) {
   const g = new THREE.Group();
   const A = w / 2 + 0.95;
   const B = h / 2 + 0.95;
@@ -332,7 +341,32 @@ export function buildEnvironment(w, h, theme, R) {
     m.receiveShadow = true;
     g.add(m);
   };
-  curb(ox * 2 + 0.16, 0.16, 0, -oz);
+  const gapTop = 0.9;
+  if (entry) {
+    // Entrance road coming in from the top (Rush Hour mode).
+    plane(1.7, 60, roadMat, 0, 0, -B - 30);
+    curb(ox - gapTop, 0.16, -(gapTop + (ox - gapTop) / 2), -oz);
+    curb(ox - gapTop, 0.16, gapTop + (ox - gapTop) / 2, -oz);
+    const archMat = mat(0x2ec4b6, { roughness: 0.5 });
+    for (const sx of [-1, 1]) g.add(mesh(box(0.14, 1.5, 0.14), mat(0xf3efe6), sx * 1.05, 0.75, -oz - 0.5));
+    g.add(mesh(rbox(2.4, 0.32, 0.14, 0.05), archMat, 0, 1.55, -oz - 0.5));
+    const inShape = new THREE.Shape();
+    inShape.moveTo(-0.12, 0.35);
+    inShape.lineTo(0.12, 0.35);
+    inShape.lineTo(0.12, -0.05);
+    inShape.lineTo(0.28, -0.05);
+    inShape.lineTo(0, -0.4);
+    inShape.lineTo(-0.28, -0.05);
+    inShape.lineTo(-0.12, -0.05);
+    for (let k = 0; k < 3; k++) {
+      const arr = new THREE.Mesh(new THREE.ShapeGeometry(inShape), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 }));
+      arr.rotation.x = -Math.PI / 2;
+      arr.position.set(0, 0.012, -oz - 2.4 - k * 3.2);
+      g.add(arr);
+    }
+  } else {
+    curb(ox * 2 + 0.16, 0.16, 0, -oz);
+  }
   curb(0.16, oz * 2, -ox, 0);
   curb(0.16, oz * 2, ox, 0);
   const gapHalf = 0.9;
@@ -425,6 +459,7 @@ export function buildEnvironment(w, h, theme, R) {
     z = Math.max(-oz - 7, Math.min(oz + 7, z));
     if (Math.abs(x) < ox + 0.6 && Math.abs(z) < oz + 0.6) continue;
     if (z > oz - 0.5 && Math.abs(x) < 2.4) continue;
+    if (entry && z < -oz + 0.5 && Math.abs(x) < 2.4) continue;
     if (theme.water && z < -B - 6) continue;
     if (placed.some(([px, pz]) => (px - x) ** 2 + (pz - z) ** 2 < 1.1)) continue;
     placed.push([x, z]);
@@ -438,7 +473,7 @@ export function buildEnvironment(w, h, theme, R) {
     const side = R() < 0.5 ? -1 : 1;
     const along = (R() * 2 - 1) * (oz + 1);
     const b = mesh(new THREE.IcosahedronGeometry(0.16 + R() * 0.14, 0), bushMat, side * (ox + 0.4 + R() * 0.4), 0.1, along);
-    if (along > oz - 0.4 && Math.abs(b.position.x) < 2.4) continue;
+    if (Math.abs(along) > oz - 0.4 && Math.abs(b.position.x) < 2.4) continue;
     g.add(b);
   }
 

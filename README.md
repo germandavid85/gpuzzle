@@ -1,12 +1,35 @@
 # 🚗 Gridlock Getaway
 
-A cozy 3D parking-lot escape puzzle built with **three.js**. The lot is jammed: get every vehicle out without causing a fender-bender.
+A cozy 3D parking-lot puzzle game built with **three.js**. It has two modes: a falling-block mode where traffic never stops, and a classic mode where you untangle a jammed lot.
 
 **▶ Play it: https://germandavid85.github.io/gpuzzle/**
 
-![Gridlock Getaway, seaside level](docs/screenshot-suburbs.png)
+Two ways to play:
 
-## How to play
+## 🚦 Rush Hour (new)
+
+The parking lot meets falling blocks. Cars keep rolling in through the entrance and roll down the lot until they hit the bottom or something already parked.
+
+![Rush Hour mode](docs/screenshot-rush.png)
+
+| Control | Touch | Keyboard |
+| --- | --- | --- |
+| Steer | ◀ ▶ or drag on the board | ← → |
+| Turn | ⟳ or tap the board | ↑ (Z turns the other way) |
+| Roll faster | ⬇ (hold) | ↓ |
+| Park right now | ⤓ or flick down | Space |
+
+- **Fill a whole row** and every vehicle touching it gets towed away. Everything above settles down and can set off a **chain** for bonus points.
+- **Tap a parked car** to drive it out if its path is clear. This costs an **exit ticket 🎟️**, and you earn one for each row you clear. Bumping something wastes the ticket, and the entrance is one-way.
+- 🪝 **Tow trucks** arrive now and then and haul away whatever they land on.
+- 🚧 **Roadworks** start at level 3: a row of cones with a single gap pushes the whole lot up from below.
+- Every 6 rows the level goes up, traffic gets faster and the area changes. When the lot overflows the run ends, and your best score is saved.
+
+## 🧩 Classic Lots
+
+![Classic mode, seaside level](docs/screenshot-suburbs.png)
+
+The original puzzle mode: an endless series of jammed lots to untangle.
 
 | Action | What happens |
 | --- | --- |
@@ -26,6 +49,7 @@ Each cleared lot earns **coins** (more for more hearts left), which you can spen
 - 🏗️ **Crane** (🪙25): lift any car straight out of the lot
 - ❤️ **Keep going** (🪙20): get one more heart after getting gridlocked
 
+
 ## Features
 
 - **Endless levels with a real difficulty curve.** Levels are generated from a seed and are always solvable: a vehicle is only placed if it has a way out given the vehicles already there. A refinement pass then shuffles vehicles around (relocate, rotate, add, remove) to make chains of cars that must leave in a set order, while keeping the lot solvable. The target chain length rises with the level: about 4 rounds of clearing early on, 11 or more after level 20, with only a few cars free at the start. Each level is labelled **Easy → Medium → Hard → Expert → Brutal** in the HUD.
@@ -42,7 +66,7 @@ Each cleared lot earns **coins** (more for more hearts left), which you can spen
 ```bash
 npm install
 npm run dev      # local dev server
-npm test         # validates 120 generated levels: in bounds, no overlaps, solvable, deterministic, difficulty ramps up
+npm test         # checks 120 Classic levels (in bounds, no overlaps, solvable, deterministic, difficulty ramps up) and the Rush Hour board rules
 npm run build    # production build into dist/
 ```
 
@@ -50,9 +74,11 @@ Every push to `main` is deployed to GitHub Pages by `.github/workflows/deploy.ym
 
 ### Code layout
 
-- `src/levels.js`: level generation, path scanning and the solver. Plain JS with no three.js, so it can be unit tested.
+- `src/levels.js`: Classic level generation, path scanning and the solver. Plain JS with no three.js, so it can be unit tested.
+- `src/rushLogic.js`: Rush Hour board rules (falling, turning, row clears, rigid-body settling, roadworks). Also plain JS and unit tested.
+- `src/rush.js`: the Rush Hour mode (spawning, controls, scoring, tickets, tow trucks, game over).
 - `src/models.js`: procedural low-poly models, themes and the environment.
 - `src/game.js`: game loop, input, animation, power-ups and UI panels.
 - `src/audio.js`: synthesized sound effects.
 
-Keyboard shortcuts: `R` restarts, `H` shows a hint, `Esc` opens the menu.
+Classic keyboard shortcuts: `R` restarts, `H` shows a hint. `Esc` (or `P` in Rush Hour) opens the menu and pauses.

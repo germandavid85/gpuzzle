@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/levels.test.js"
+    "test": "node test/levels.test.js && node test/rush.test.js"
   },
   "license": "MIT",
   "dependencies": {
